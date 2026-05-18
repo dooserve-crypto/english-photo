@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>오늘의 영어 수업 사진 촬영</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Malgun Gothic', sans-serif;
+            background-color: #f0f4f8;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .header {
+            margin-top: 20px;
+            margin-bottom: 20px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #333;
+        }
+
+        .container {
+            position: relative;
+            width: 90%;
+            max-width: 500px;
+            background: #fff;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            border-radius: 12px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* 카메라 뷰 및 결과 뷰 컨테이너 */
+        .view-area {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 3 / 4;
+            background-color: #000;
+            overflow: hidden;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        #resultImage {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: none;
+            background-color: #fff;
+        }
+
+        /* 1초 카운트다운 오버레이 */
+        #countdown {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 80px;
+            color: white;
+            font-weight: bold;
+            text-shadow: 2px 2px 8px rgba(0,0,0,0.7);
+            display: none;
+            z-index: 10;
+        }
+
+        /* 하단 컨트롤 버튼 영역 */
+        .controls {
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            background: #fff;
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 16px;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            width: 100%;
+        }
+
+        #captureBtn {
+            background-color: #4CAF50;
+            color: white;
+        }
+        #captureBtn:active { background-color: #45a049; }
+        #captureBtn:disabled { background-color: #cccccc; cursor: not-allowed; }
+
+        .action-btns {
+            display: none;
+            width: 100%;
+            gap: 10px;
+        }
+
+        #retakeBtn {
+            background-color: #f44336;
+            color: white;
+            width: 40%;
+        }
+
+        #downloadBtn {
+            background-color: #2196F3;
+            color: white;
+            width: 60%;
+        }
+
+        /* 이미지를 합성할 숨겨진 캔버스 */
+        canvas {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">오늘의 영어 수업 사진 촬영</div>
+
+    <div class="container">
+        <div class="view-area">
+            <video id="camera" autoplay playsinline></video>
+            <img id="resultImage" alt="합성된 이미지">
+            <div id="countdown">1</div>
+        </div>
+
+        <div class="controls">
+            <button id="captureBtn">사진 촬영 (1초)</button>
+            <div class="action-btns" id="actionBtns">
+                <button id="retakeBtn">다시 촬영</button>
+                <button id="downloadBtn">이미지 다운로드</button>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const video = document.getElementById('camera');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const captureBtn = document.getElementById('captureBtn');
+        const retakeBtn = document.getElementById('retakeBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const actionBtns = document.getElementById('actionBtns');
+        const resultImage = document.getElementById('resultImage');
+        const countdownEl = document.getElementById('countdown');
+
+        // 배경 이미지 로드
+        const bgImage = new Image();
+        bgImage.src = '배경이미지.png'; // 반드시 동일 폴더에 '배경이미지.png'가 있어야 합니다.
+        
+        let stream = null;
+
+        // 배경 이미지 내 회색 박스 영역 비율 (이미지 전체 크기 대비)
+        // 사용자가 제공한 이미지를 기준으로 중앙 회색 영역을 어림잡은 비율입니다. 
+        // 합성이 어긋난다면 이 비율 수치를 미세 조정하세요.
+        const boxRatio = {
+            x: 0.198,    // 왼쪽에서 약 19.8% 떨어진 곳부터 시작
+            y: 0.213,    // 위에서 약 21.3% 떨어진 곳부터 시작
+            width: 0.604,  // 가로 너비의 약 60.4% 차지
+            height: 0.605 // 세로 높이의 약 60.5% 차지
+        };
+
+        // 카메라 시작 함수
+        async function startCamera() {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } 
+                });
+                video.srcObject = stream;
+                
+                video.style.display = 'block';
+                resultImage.style.display = 'none';
+                captureBtn.style.display = 'block';
+                actionBtns.style.display = 'none';
+                captureBtn.disabled = false;
+            } catch (err) {
+                alert('카메라를 활성화할 수 없습니다. 권한을 확인해주세요.\n' + err);
+            }
+        }
+
+        // 사진 촬영 및 합성 함수
+        function takePhoto() {
+            captureBtn.disabled = true;
+            countdownEl.style.display = 'block';
+            
+            // 1초 대기 후 촬영 (수동촬영 1초)
+            setTimeout(() => {
+                countdownEl.style.display = 'none';
+                
+                // 1. 캔버스 크기를 배경 이미지 원본 크기와 동일하게 설정
+                canvas.width = bgImage.width;
+                canvas.height = bgImage.height;
+
+                // 2. 배경 이미지 먼저 그리기
+                ctx.drawImage(bgImage, 0, 0, canvas.width, canvas.height);
+
+                // 3. 합성될 회색 박스의 픽셀 좌표 계산
+                const targetX = canvas.width * boxRatio.x;
+                const targetY = canvas.height * boxRatio.y;
+                const targetW = canvas.width * boxRatio.width;
+                const targetH = canvas.height * boxRatio.height;
+
+                // 4. 비디오 비율을 회색 박스에 맞게 크롭(Object-fit: cover 방식) 계산
+                const vRatio = video.videoWidth / video.videoHeight;
+                const tRatio = targetW / targetH;
+                
+                let sourceX = 0, sourceY = 0, sourceW = video.videoWidth, sourceH = video.videoHeight;
+
+                if (vRatio > tRatio) {
+                    // 비디오가 더 넓은 경우 (좌우 자르기)
+                    sourceW = video.videoHeight * tRatio;
+                    sourceX = (video.videoWidth - sourceW) / 2;
+                } else {
+                    // 비디오가 더 높은 경우 (상하 자르기)
+                    sourceH = video.videoWidth / tRatio;
+                    sourceY = (video.videoHeight - sourceH) / 2;
+                }
+
+                // 5. 계산된 비디오 영역을 회색 박스 위치에 합성 (배경 위에 덮어쓰기)
+                ctx.drawImage(video, sourceX, sourceY, sourceW, sourceH, targetX, targetY, targetW, targetH);
+
+                // 6. 결과물을 화면에 표시
+                resultImage.src = canvas.toDataURL('image/png');
+                video.style.display = 'none';
+                resultImage.style.display = 'block';
+                
+                // 7. UI 변경 (촬영 버튼 숨기고 재촬영/다운로드 버튼 표시)
+                captureBtn.style.display = 'none';
+                actionBtns.style.display = 'flex';
+                
+            }, 1000); // 1000ms = 1초 딜레이
+        }
+
+        // 다시 촬영 버튼 이벤트
+        retakeBtn.addEventListener('click', () => {
+            video.style.display = 'block';
+            resultImage.style.display = 'none';
+            captureBtn.style.display = 'block';
+            actionBtns.style.display = 'none';
+            captureBtn.disabled = false;
+        });
+
+        // 다운로드 버튼 이벤트
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = '영어수업_인증샷.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        });
+
+        // 촬영 버튼 이벤트
+        captureBtn.addEventListener('click', takePhoto);
+
+        // 앱 시작 시 배경 이미지가 로드되면 카메라 켜기
+        bgImage.onload = () => {
+            startCamera();
+        };
+        
+        bgImage.onerror = () => {
+            alert('배경이미지.png 파일을 찾을 수 없습니다. 파일명과 위치를 확인해주세요.');
+        }
+
+    </script>
+</body>
+</html>
